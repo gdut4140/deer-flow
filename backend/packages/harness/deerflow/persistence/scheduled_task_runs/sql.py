@@ -15,7 +15,7 @@ from deerflow.persistence.run import RunRepository
 from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.scheduled_task_runs.finalization import FinalizationObserver, end_condition_reached, finalize_occurrence, finish_task_at_end_condition, is_host_pause_marker
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
-from deerflow.persistence.scheduled_task_runs.projection import account_launch, can_project, once_run_still_scheduled, pause_unschedulable, run_metadata_matches_occurrence
+from deerflow.persistence.scheduled_task_runs.projection import account_launch, can_project, once_run_still_scheduled, pause_unschedulable, run_metadata_links_occurrence, run_metadata_matches_occurrence
 from deerflow.persistence.scheduled_tasks.model import (
     ACTIVE_RUN_STATUSES,
     TERMINAL_RUN_STATUSES,
@@ -1333,8 +1333,12 @@ class ScheduledTaskRunRepository:
         exact = result.scalars().first()
         if exact is not None:
             return exact
+        # ``last_run_id`` predates this launch, so it is only usable when its
+        # metadata names this occurrence. An unverifiable hint (unlinked or a
+        # malformed JSON value) must not finalize the occurrence from the
+        # previous run's outcome; a launching row stays queued for a new launch.
         if task is not None and task.last_run_id and task.last_run_id != row.run_id:
             candidate = await session.get(RunRow, task.last_run_id)
-            if candidate is not None and run_metadata_matches_occurrence(candidate.metadata_json, row.id):
+            if candidate is not None and run_metadata_links_occurrence(candidate.metadata_json, row.id):
                 return candidate
         return None

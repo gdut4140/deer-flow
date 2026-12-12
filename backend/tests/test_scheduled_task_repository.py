@@ -570,6 +570,9 @@ async def test_lease_aware_recovery_uses_parent_last_run_when_row_link_is_missin
             status="running",
             owner_worker_id="worker-a",
             lease_expires_at=(now + timedelta(seconds=60)).isoformat(),
+            # A parent hint is usable only when its metadata names this
+            # occurrence; the row's own run_id link is what went missing.
+            metadata={"scheduled_task_run_id": "task-run-missing-link"},
         )
 
         assert await task_run_repo.reconcile_active_runs(error="restart", now=now) == 0

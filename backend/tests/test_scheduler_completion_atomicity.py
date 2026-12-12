@@ -599,3 +599,41 @@ async def test_recover_expired_launch_claims_prefers_exact_occurrence_over_stale
             assert occurrence is not None
             assert occurrence.status == "running"
             assert occurrence.run_id == "run-current"
+
+
+@pytest.mark.asyncio
+async def test_recover_expired_launch_claims_leaves_an_unverifiable_launch_queued(tmp_path):
+    """An old parent hint must not finalize a launch whose run was never created.
+
+    The parent can still carry the previous occurrence's run while the current
+    occurrence has no durable run of its own. With no exact occurrence link,
+    the hint cannot prove the run belongs here: recovery returns the launch to
+    the queue instead of copying the previous success onto it.
+    """
+    async with _database(tmp_path) as (_engine, sf):
+        tasks, occurrences, now = await _launching_occurrence(sf, schedule_type="cron", suffix="unverified")
+        async with sf() as session:
+            session.add(
+                RunRow(
+                    run_id="run-previous",
+                    thread_id="thread-previous",
+                    user_id="user-1",
+                    status="success",
+                    metadata_json=[{"scheduled_task_run_id": "occurrence-previous"}],
+                )
+            )
+            task = await session.get(ScheduledTaskRow, "task-unverified")
+            assert task is not None
+            task.last_run_id = "run-previous"
+            occurrence = await session.get(ScheduledTaskRunRow, "occurrence-unverified")
+            assert occurrence is not None
+            occurrence.lease_expires_at = datetime(2000, 1, 1, tzinfo=UTC)
+            await session.commit()
+
+        assert await occurrences.recover_expired_launch_claims(error="recovery", now=now) == 1
+
+        async with sf() as session:
+            occurrence = await session.get(ScheduledTaskRunRow, "occurrence-unverified")
+            assert occurrence is not None
+            assert occurrence.status == "queued"
+            assert occurrence.run_id is None
